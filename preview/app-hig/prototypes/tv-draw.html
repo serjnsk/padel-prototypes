@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ТВ-табло жеребьёвки · группы и сетка</title>
+<link rel="icon" href="../assets/brand/favicon.ico" sizes="32x32"><link rel="icon" href="../assets/brand/favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="../assets/brand/apple-touch-icon.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:ital,wght@0,800;0,900;1,800;1,900&family=Inter:wght@500;600;700;800&family=Roboto+Condensed:wght@500;600;700&display=swap">
+<style>
+/* Табло жеребьёвки (padel.select/t/<code>/draw) по specs/09_tv_draw.md. Те же правила, что у ТВ-режима (specs/05_tv_board.md):
+   холст 1920×1080 масштабируется целиком, имена «Фамилия Имя» Roboto Condensed с флагом, игрок на строке, один кегль
+   на экран, подбор кегля по месту (22–48px, плотный вид — от 16px), без капса, курсива и многоточий. */
+:root{--bg:#0c1719;--surface:#11242a;--surface-2:#173037;--line:#22383d;--line-2:#31494e;
+ --ink:#fff;--muted:#8fa3a5;--dim:#5e7174;--lime:#82eb00;--lime-ink:#0b1b06;--glow:rgba(130,235,0,.09);--deep:rgba(38,92,101,.32);
+ --display:"Inter Tight","Inter",system-ui,sans-serif;--sans:"Inter",system-ui,sans-serif;--cond:"Roboto Condensed","Arial Narrow",sans-serif}
+*,*::before,*::after{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:#050909;color:var(--ink);font-family:var(--sans);overflow:hidden;-webkit-font-smoothing:antialiased}
+
+/* строка управления прототипом — вне холста, на телевизоре её нет (?kiosk=1) */
+.ctl{position:fixed;left:0;right:0;top:0;height:48px;display:flex;align-items:center;gap:10px;padding:0 14px;background:#101414;border-bottom:1px solid #222a2a;font-size:13px;color:#b7c2c2;z-index:5;white-space:nowrap;overflow-x:auto}
+.ctl label{display:flex;align-items:center;gap:6px}
+.ctl select,.ctl button{font:inherit;font-size:13px;color:#e8eeee;background:#1a2121;border:1px solid #2c3636;border-radius:6px;height:30px;padding:0 8px;cursor:pointer}
+.ctl .sp{flex:1}
+.ctl b{color:#fff;font-weight:700;min-width:60px;text-align:center}
+.kiosk .ctl{display:none}
+.view{position:fixed;left:0;right:0;bottom:0;top:48px}
+.kiosk .view{top:0}
+
+.stage{position:absolute;left:50%;top:50%;width:1920px;height:1080px;transform:translate(-50%,-50%) scale(var(--k,1));
+ display:flex;flex-direction:column;padding:26px 56px 22px;overflow:hidden;
+ background:radial-gradient(900px 520px at 100% 0,var(--glow),transparent 70%),radial-gradient(1100px 700px at 0 100%,var(--deep),transparent 70%),
+  repeating-linear-gradient(-66deg,transparent 0 46px,rgba(255,255,255,.02) 46px 54px),var(--bg)}
+
+/* ---------- шапка (ЖР2 = ТВ6): категория · название · статус жеребьёвки, часы и дата ---------- */
+.top{flex:none;height:80px;display:flex;align-items:center;gap:26px}
+.cat{flex:none;background:var(--lime);color:var(--lime-ink);border-radius:8px;padding:12px 20px;font-family:var(--display);font-weight:900;font-style:italic;font-size:30px;line-height:1;text-transform:uppercase;white-space:nowrap}
+.ttl{flex:1;min-width:0;font-family:var(--display);font-weight:900;font-style:italic;font-size:52px;line-height:1;text-transform:uppercase;letter-spacing:-.01em;white-space:nowrap;overflow:hidden}
+.ttl span{display:inline-block}
+.tr-r{flex:none;display:flex;align-items:center;gap:22px}
+.stc{display:flex;align-items:center;gap:12px;border-radius:8px;padding:12px 18px;font-weight:800;font-size:24px;letter-spacing:.12em;text-transform:uppercase;line-height:1}
+.stc.live{background:var(--lime);color:var(--lime-ink)}
+.stc.live i{width:14px;height:14px;border-radius:50%;background:currentColor;animation:blink 1.4s ease-in-out infinite}
+.stc.fin{border:2px solid var(--line-2);color:var(--muted)}
+@keyframes blink{50%{opacity:.25}}
+.clk{text-align:right;line-height:1}
+.clk b{display:block;font-family:var(--display);font-weight:800;font-size:44px;font-variant-numeric:tabular-nums;letter-spacing:.01em}
+.clk span{display:block;margin-top:6px;font-size:21px;font-weight:700;color:var(--muted)}
+.cell{flex:none;display:grid;place-items:center;background:#fff}
+.cell img{display:block;max-width:none}
+
+/* ---------- тело: лаймовая полоса «Дивизион · этап · жеребьёвка» (ЖР3 = ТВ2) и область раскладки ---------- */
+.body{position:relative;flex:1;margin:18px 0 14px}
+.strip{position:absolute;left:0;right:0;top:0;height:56px;display:flex;align-items:center;justify-content:center;background:var(--lime);color:var(--lime-ink);border-radius:8px;
+ font-weight:800;font-size:26px;letter-spacing:.1em;text-transform:uppercase;white-space:nowrap}
+.box{position:absolute;left:0;right:0;top:72px;bottom:0;overflow:hidden}
+#meas{visibility:hidden;pointer-events:none}
+.cnt{font-size:var(--fs,28px);height:100%}
+
+/* ---------- подвал: ход жеребьёвки и PADEL.SELECT ---------- */
+.foot{flex:none;height:62px;display:flex;align-items:center;gap:30px}
+.prog{flex:1;min-width:0;display:flex;align-items:center;gap:24px}
+.prog .lab{flex:none;font-size:24px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.prog .lab b{color:var(--ink);font-weight:800;font-variant-numeric:tabular-nums;letter-spacing:.02em}
+.prog .bar{flex:1;height:10px;border-radius:5px;background:var(--line);overflow:hidden}
+.prog .bar i{display:block;height:100%;background:var(--lime);border-radius:5px;transition:width .5s ease}
+.ps{flex:none;font-size:30px;padding-left:28px;border-left:2px solid var(--line)}
+.ps{font-family:var(--display);font-style:italic;font-weight:900;letter-spacing:.02em;white-space:nowrap;--logo-plate:var(--lime);--logo-on:var(--lime-ink);--logo-dot:var(--lime)}
+.ps .b{display:inline-block;width:.34em;height:.34em;border-radius:50%;background:var(--logo-dot,currentColor);margin:0 .12em 0 .08em;overflow:hidden;text-indent:1em}
+.ps em{display:inline-block;position:relative;z-index:0;font-style:italic;color:var(--logo-on);padding:.11em .3em .09em .25em;line-height:1}
+.ps em::before{content:"";position:absolute;inset:0;z-index:-1;background:var(--logo-plate);transform:skewX(-12deg);border-radius:.08em}
+
+/* ---------- имена (ЖР1 = ТВ5): «Фамилия Имя» полностью, игрок на строке, флаг, один кегль на экран ---------- */
+.nm{display:flex;align-items:center;gap:.34em;min-width:0;white-space:nowrap;overflow:hidden;font-family:var(--cond);font-weight:600;line-height:1.1;letter-spacing:.005em}
+.nm .t{flex:none}
+.fl{flex:none;width:1.05em;height:.72em;border-radius:3px;background:linear-gradient(#fff 0 33.4%,#1c57a5 33.4% 66.7%,#d52b1e 66.7%) center/cover;box-shadow:0 0 0 2px rgba(255,255,255,.12)}
+.fl.no{visibility:hidden}
+.src .t{font-family:var(--sans);font-style:italic;font-weight:500;color:var(--muted)}
+.lab{font-size:max(20px,.64em);font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);white-space:nowrap}
+.pp{min-width:0;min-height:2.2em;display:flex;flex-direction:column;justify-content:center}
+
+/* место жеребьёвки: пусто — пунктирная рамка той же высоты, что пара (раскладка не прыгает),
+   занято — карточка, только что вытянутая пара — лаймовая заливка (ЖР6) */
+.sl{position:relative;min-width:0;display:flex;align-items:center;padding:.16em .5em;border:2px solid transparent;border-radius:8px}
+.sl.e{border:2px dashed var(--line-2)}
+.sl.f{background:var(--surface-2)}
+.sl.new{background:var(--lime);color:var(--lime-ink)}
+.sl.new .fl{box-shadow:0 0 0 2px rgba(0,0,0,.18)}
+.sl.new.anim{animation:pop .9s ease-out}
+@keyframes pop{0%{opacity:0;transform:scale(.94)}35%{opacity:1;transform:scale(1.03)}100%{transform:none}}
+@media (prefers-reduced-motion:reduce){.sl.new.anim{animation:none}.stc.live i{animation:none}.prog .bar i{transition:none}}
+.sl.fx{border-color:var(--line-2)}
+.n{font-family:var(--display);font-weight:800;font-style:italic;color:var(--lime);text-align:right;font-variant-numeric:tabular-nums}
+
+/* ---------- группы (ЖР4–ЖР5): все группы дивизиона на одном экране, по 4 места ---------- */
+.grps{height:100%;display:flex;flex-wrap:wrap;justify-content:center;align-content:center;gap:var(--gy) var(--gx)}
+.gc{width:calc((100% - (var(--c) - 1) * var(--gx)) / var(--c));display:flex;flex-direction:column;gap:.22em;padding:.3em .35em .4em;background:var(--surface);border:1px solid var(--line);border-radius:12px;min-width:0}
+.gh{display:flex;align-items:baseline;gap:.5em;margin:0;padding:.08em .25em .12em;font-weight:800;font-size:max(22px,.8em);letter-spacing:.08em;text-transform:uppercase;white-space:nowrap;line-height:1.2}
+.gh .lab{margin-left:auto;font-size:max(20px,.8em);letter-spacing:.04em;font-variant-numeric:tabular-nums}
+.gr{display:grid;grid-template-columns:1.15em minmax(0,1fr);align-items:center;gap:.3em}
+.gr .n{font-size:.9em}
+
+/* ---------- сетка (ЖР7): позиции парами первого матча, колонки по месту ---------- */
+.brk{height:100%;display:grid;grid-template-columns:repeat(var(--c),minmax(0,1fr));column-gap:var(--gx);align-content:center}
+.bcol{display:flex;flex-direction:column;gap:var(--gm);min-width:0}
+.bm{display:flex;align-items:stretch;gap:.4em}
+.bp{flex:1;min-width:0;display:flex;flex-direction:column;gap:.18em}
+.bk{flex:none;width:.7em;margin:1.2em 0;border:2px solid var(--line-2);border-left:0;border-radius:0 8px 8px 0}
+.br{display:grid;grid-template-columns:1.6em minmax(0,1fr);align-items:center;gap:.35em}
+
+/* плотный вид: когда даже при 22px не помещается (12 групп), узкий жирный Roboto Condensed сплющивается —
+   имена Inter обычной ширины, 500 (как плотное дерево ТВ-режима) */
+.cmp .nm{font-family:var(--sans);font-weight:500;letter-spacing:0}
+.cmp .sl.new .nm{font-weight:600}
+.cmp .sl{padding:.1em .45em}
+.cmp .gc{gap:.16em}
+</style></head>
+<body>
+<div class="ctl" id="ctl"></div>
+<div class="view" id="view">
+  <div class="stage" id="stage">
+    <header class="top" id="top"></header>
+    <div class="body">
+      <div class="strip" id="strip"></div>
+      <div class="box" id="main"></div>
+      <div class="box" id="meas" aria-hidden="true"></div>
+    </div>
+    <footer class="foot" id="foot"></footer>
+  </div>
+</div>
+<script>
+// Данные — пары из снимков /api/public/<code> (2026-10-27), без выдуманных игроков:
+// группы — «Кубок Светлой Стороны и V.V Финанс» (da36e9c5): 4 группы Мужского 1 как в турнире, дальше — пары других демо без повторов игроков (до 48);
+// сетка — первый круг основной сетки ФПР 250 с двумя баями (295a92ea) и ФПР 500 с двумя местами победителей квалификации (4daf356d).
+// Параметры: ?t=<code> · ?g=2…12 (число групп) · ?n=N (сколько пар уже вытянуто) · ?done=1 (жеребьёвка завершена) · ?play=1 (показ с начала) · ?kiosk=1
+const Q = new URLSearchParams(location.search);
+const FS_LOW = 22, FS_MAX = 48, FS_CMP = 16, PLAY_MS = 1600;
+const EVENTS = ['da36e9c5', '295a92ea', '4daf356d'];
+const LETTERS = 'ABCDEFGHIJKL';
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const WD = ['вс','пн','вт','ср','чт','пт','сб'];
+const MON = ['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
+const plural = (n, w) => { const a = n % 10, b = n % 100; return w[a === 1 && b !== 11 ? 0 : a >= 2 && a <= 4 && (b < 12 || b > 14) ? 1 : 2]; };
+let RAW, E, G, SLOTS, ORDER, TOTAL, N, DONE, LAYOUT;
+
+/* ---------- данные жеребьёвки ---------- */
+// SLOTS — места на экране; ORDER — порядок, в котором организатор ставит пары (номера мест).
+// Группы тянут корзинами: первая пара каждой группы, затем вторая… (A1, B1, C1 … A2, B2 …).
+// Сетка — посеянные и остальные в демо-порядке; баи и места победителей квалификации видны сразу, они не тянутся.
+function load() {
+  RAW = JSON.parse(document.getElementById('data').textContent);
+  E = RAW[Q.get('t')] || RAW[EVENTS[0]];
+  E.code = Object.keys(RAW).find(k => RAW[k] === E);
+  SLOTS = []; ORDER = [];
+  if (E.kind === 'groups') {
+    G = Math.max(2, Math.min(12, +Q.get('g') || 4));
+    for (let g = 0; g < G; g++) for (let k = 0; k < 4; k++) SLOTS.push({group: g, pos: k + 1, pair: E.pool[k * G + g]});
+    for (let k = 0; k < 4; k++) for (let g = 0; g < G; g++) ORDER.push(g * 4 + k);
+  } else {
+    E.positions.forEach((p, i) => SLOTS.push({pos: i + 1, pair: p.p || null, bye: !!p.bye, q: p.q || 0}));
+    const seeded = [0, SLOTS.length - 1], rest = SLOTS.map((_, i) => i).filter(i => SLOTS[i].pair && !seeded.includes(i));
+    let s = 7; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+    for (let i = rest.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [rest[i], rest[j]] = [rest[j], rest[i]]; }
+    ORDER = [...seeded.filter(i => SLOTS[i].pair), ...rest];
+  }
+  TOTAL = ORDER.length;
+  DONE = Q.get('done') === '1';
+  N = DONE ? TOTAL : Q.has('n') ? Math.max(0, Math.min(TOTAL, +Q.get('n'))) : Q.get('play') ? 0 : Math.round(TOTAL * .6);
+  demoSponsor();
+}
+
+/* ---------- имена и флаги (ЖР1) ---------- */
+const flag = c => { c = (c || '').toLowerCase();
+  if (!c) return '<i class="fl no"></i>';
+  return `<i class="fl" role="img" aria-label="${c === 'ru' ? 'Россия' : c.toUpperCase()}"${c === 'ru' ? '' : ` style="background:url(https://flagcdn.com/w80/${c}.png) center/cover"`}></i>`; };
+const nameLine = ([last, first, c]) => `<div class="nm">${flag(c)}<span class="t">${esc(last + (first ? ' ' + first : ''))}</span></div>`;
+// подпись вместо пары — в две строки, как пара: высота места та же
+const srcLines = (a, b) => `<div class="nm src"><span class="t">${esc(a)}</span></div>${b ? `<div class="nm src"><span class="t">${esc(b)}</span></div>` : ''}`;
+
+// Состояние места: full — раскладка считается по всем парам дивизиона (состав известен до жеребьёвки),
+// поэтому кегль не меняется, пока пары вытягивают
+function slotHtml(i, full) {
+  const s = SLOTS[i], at = ORDER.indexOf(i), drawn = full || (at >= 0 && at < N), last = !full && !DONE && at === N - 1;
+  if (s.bye) return '<div class="sl fx"><div class="pp">' + srcLines('бай') + '</div></div>';
+  if (s.q) return `<div class="sl fx"><div class="pp">${srcLines('победитель', 'квалификации №' + s.q)}</div></div>`;
+  if (!drawn) return '<div class="sl e"><div class="pp"></div></div>';
+  return `<div class="sl ${last ? 'new' + (PLAYING ? ' anim' : '') : 'f'}"><div class="pp">${s.pair.map(nameLine).join('')}</div></div>`;
+}
+
+/* ---------- группы (ЖР4–ЖР5) ---------- */
+function groupsHtml(lay, full) {
+  return `<div class="grps${lay.cmp ? ' cmp' : ''}" style="--c:${lay.c};--gx:${lay.gx}px;--gy:${lay.gy}px">${Array.from({length: G}, (_, g) => {
+    const idx = [0, 1, 2, 3].map(k => g * 4 + k), got = full ? 4 : idx.filter(i => { const a = ORDER.indexOf(i); return a >= 0 && a < N; }).length;
+    return `<section class="gc"><h3 class="gh">Группа ${LETTERS[g]}<span class="lab">${got}/4</span></h3>
+      ${idx.map(i => `<div class="gr"><span class="n">${SLOTS[i].pos}</span>${slotHtml(i, full)}</div>`).join('')}</section>`;
+  }).join('')}</div>`;
+}
+
+/* ---------- сетка (ЖР7) ---------- */
+function bracketHtml(lay, full) {
+  const per = SLOTS.length / lay.c, cols = [];
+  for (let c = 0; c < lay.c; c++) {
+    const ms = [];
+    for (let i = c * per; i < (c + 1) * per; i += 2) ms.push(`<div class="bm"><div class="bp">${[i, i + 1].map(j => `<div class="br"><span class="n">${j + 1}</span>${slotHtml(j, full)}</div>`).join('')}</div><span class="bk"></span></div>`);
+    cols.push(`<div class="bcol">${ms.join('')}</div>`);
+  }
+  return `<div class="brk${lay.cmp ? ' cmp' : ''}" style="--c:${lay.c};--gx:${lay.gx}px;--gm:${lay.gm}em">${cols.join('')}</div>`;
+}
+const bodyHtml = (lay, full) => E.kind === 'groups' ? groupsHtml(lay, full) : bracketHtml(lay, full);
+
+/* ---------- раскладка по месту (ЖР5, ЖР8) ---------- */
+// Все имена экрана — одного кегля; многоточия нет. Если имя не помещается, мельче весь экран
+function namesFit(box) {
+  for (const t of box.querySelectorAll('.nm .t')) {
+    const avail = t.parentElement.getBoundingClientRect().right - t.getBoundingClientRect().left;
+    if (t.getBoundingClientRect().width > avail + .5) return false;
+  }
+  return true;
+}
+function fitsAt(lay, fs) {
+  const box = document.getElementById('meas');
+  box.innerHTML = `<div class="cnt" style="--fs:${fs}px">${bodyHtml(lay, true)}</div>`;
+  if (box.scrollHeight > box.clientHeight + 1 || box.scrollWidth > box.clientWidth + 1) return false;
+  const c = box.querySelector('.grps,.brk');
+  if (c.scrollHeight > c.clientHeight + 1) return false;
+  for (const h of box.querySelectorAll('.gh')) if (h.scrollWidth > h.clientWidth + 1) return false;
+  return namesFit(box);
+}
+function bestFs(lay, lo, hi) {
+  if (!fitsAt(lay, lo)) return 0;
+  while (lo < hi) { const mid = Math.ceil((lo + hi) / 2); if (fitsAt(lay, mid)) lo = mid; else hi = mid - 1; }
+  return lo;
+}
+// Перебираем число колонок и берём раскладку с самым крупным кеглем; при равном — с меньшим числом рядов.
+// Не помещается при 22px ни одна — плотный вид от 16px (Inter вместо узкого Roboto Condensed)
+function chooseLayout() {
+  const opts = [];
+  if (E.kind === 'groups') for (let c = 2; c <= Math.min(G, 6); c++) { if (Math.ceil(G / c) > 4) continue; opts.push({c, gx: 28, gy: 22, rows: Math.ceil(G / c)}); }
+  else [1, 2, 4].filter(c => SLOTS.length / c >= 4).forEach(c => opts.push({c, gx: 64, gm: .55, rows: SLOTS.length / c}));
+  let best = null;
+  for (const cmp of [false, true]) {
+    for (const o of opts) {
+      const lay = {...o, cmp}, fs = cmp ? bestFs(lay, FS_CMP, FS_LOW - 1) : bestFs(lay, FS_LOW, FS_MAX);
+      if (fs && (!best || fs > best.fs || (fs === best.fs && lay.rows < best.rows))) best = {...lay, fs};
+    }
+    if (best) break;
+  }
+  return best || {...opts[opts.length - 1], cmp: true, fs: FS_CMP, overflow: true};
+}
+
+/* ---------- спонсор в углу шапки (М5, specs/07_sponsors.md) ---------- */
+// ?sp=svetlaya|granit|none — по умолчанию из снимка (у 4daf356d «Светлая сторона»)
+const SP = {svetlaya: {title: 'Светлая сторона', src: '../assets/sponsors/svetlaya-wide.svg', r: 3.3}, granit: {title: 'Гранит', src: '../assets/sponsors/granit-wide.svg', r: 3.6}};
+function demoSponsor() { E.sp = SP[Q.get('sp') || E.sponsor || ''] || null; }
+function m5Cell(s) {
+  const W = 360, H = 76, bw = 312, bh = 56, h = Math.min(Math.sqrt(.55 * bw * bh / s.r), bh, bw / s.r);
+  return `<span class="cell" style="width:${W}px;height:${H}px;border-radius:10px"><img src="${s.src}" alt="${esc(s.title)}" width="${Math.round(h * s.r)}" height="${Math.round(h)}"></span>`;
+}
+
+/* ---------- шапка, полоса, подвал ---------- */
+const clockText = () => { const d = new Date(); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+const dateText = () => { const d = new Date(); return `${WD[d.getDay()]}, ${d.getDate()} ${MON[d.getMonth()]}`; };
+function renderTop() {
+  const st = DONE ? '<span class="stc fin">Жеребьёвка завершена</span>' : '<span class="stc live"><i></i>LIVE</span>';
+  document.getElementById('top').innerHTML = `${E.category ? `<span class="cat">${esc(E.category)}</span>` : ''}
+    <div class="ttl"><span>${esc(E.title)}</span></div>
+    <div class="tr-r">${E.sp ? m5Cell(E.sp) : `${st}<div class="clk"><b id="clk">${clockText()}</b><span>${dateText()}</span></div>`}</div>`;
+  const ttl = document.querySelector('.ttl'), sp = ttl.querySelector('span');
+  for (let fs = 50; fs >= 28 && sp.offsetWidth > ttl.clientWidth; fs -= 2) ttl.style.fontSize = fs + 'px';
+  document.getElementById('strip').textContent = (E.division ? E.division + ' · ' : '') + (E.kind === 'groups' ? `Жеребьёвка групп · ${G} ${plural(G, ['группа', 'группы', 'групп'])}` : `Основная сетка · ${SLOTS.length} ${plural(SLOTS.length, ['позиция', 'позиции', 'позиций'])} · жеребьёвка`);
+}
+function renderFoot() {
+  document.getElementById('foot').innerHTML = `<div class="prog"><span class="lab">${DONE ? 'Разыграны все' : 'Разыграно'} <b id="pn"></b></span><span class="bar"><i id="pb"></i></span></div>
+    <span class="ps">PADEL<span class="b">.</span><em>SELECT</em></span>`;
+}
+function renderMain() {
+  document.getElementById('main').innerHTML = `<div class="cnt" style="--fs:${LAYOUT.fs}px">${bodyHtml(LAYOUT, false)}</div>`;
+  document.getElementById('pn').textContent = DONE ? `${TOTAL} ${plural(TOTAL, ['пара', 'пары', 'пар'])}` : `${N} из ${TOTAL}`;
+  document.getElementById('pb').style.width = (TOTAL ? N / TOTAL * 100 : 0) + '%';
+  const b = document.getElementById('cn'); if (b) b.textContent = `${N}/${TOTAL}`;
+}
+
+/* ---------- показ жеребьёвки (демо): пары появляются по одной ---------- */
+let PLAYING = false, PT = null;
+function play() {
+  clearInterval(PT); DONE = false; N = 0; PLAYING = true; renderTop(); renderFoot(); renderMain();
+  PT = setInterval(() => { N++; renderMain(); if (N >= TOTAL) { clearInterval(PT); PLAYING = false; } }, PLAY_MS);
+}
+
+/* ---------- строка управления прототипом ---------- */
+function renderCtl() {
+  const go = (k, v) => { const q = new URLSearchParams(location.search); v != null && v !== '' ? q.set(k, v) : q.delete(k); if (k !== 'n') q.delete('n'); q.delete('play'); location.search = q; };
+  const fmt = {da36e9c5: 'Группы · ФПР 100', '295a92ea': 'Сетка 16 с баями · ФПР 250', '4daf356d': 'Сетка 16 с квалификацией · ФПР 500'};
+  document.getElementById('ctl').innerHTML = `<label>Формат <select id="ce">${EVENTS.map(c => `<option value="${c}"${c === E.code ? ' selected' : ''}>${fmt[c]}</option>`).join('')}</select></label>
+    ${E.kind === 'groups' ? `<label>Групп <select id="cg">${Array.from({length: 11}, (_, i) => i + 2).map(g => `<option${g === G ? ' selected' : ''}>${g}</option>`).join('')}</select></label>` : ''}
+    <label>Состояние <select id="cs"><option value="">Идёт</option><option value="1"${DONE ? ' selected' : ''}>Завершена</option></select></label>
+    <label>Спонсор в шапке <select id="csp"><option value="none">Нет</option>${Object.entries(SP).map(([k, s]) => `<option value="${k}"${E.sp === s ? ' selected' : ''}>${s.title}</option>`).join('')}</select></label>
+    <span class="sp"></span>Вытянуто <button id="cm">‹</button><b id="cn"></b><button id="cp">›</button><button id="cpl">▶ Показать с начала</button>`;
+  document.getElementById('ce').onchange = e => { const q = new URLSearchParams(); q.set('t', e.target.value); location.search = q; };
+  if (E.kind === 'groups') document.getElementById('cg').onchange = e => go('g', e.target.value);
+  document.getElementById('cs').onchange = e => go('done', e.target.value);
+  document.getElementById('csp').onchange = e => go('sp', e.target.value);
+  const step = d => { clearInterval(PT); PLAYING = false; if (DONE) { DONE = false; renderTop(); renderFoot(); } N = Math.max(0, Math.min(TOTAL, N + d)); renderMain(); };
+  document.getElementById('cm').onclick = () => step(-1);
+  document.getElementById('cp').onclick = () => step(1);
+  document.getElementById('cpl').onclick = play;
+}
+
+const fitStage = () => { const v = document.getElementById('view'); document.getElementById('stage').style.setProperty('--k', Math.min(v.clientWidth / 1920, v.clientHeight / 1080)); };
+async function start() {
+  if (Q.get('kiosk')) document.body.classList.add('kiosk');
+  load();
+  fitStage(); addEventListener('resize', fitStage);
+  renderTop(); renderFoot();
+  await document.fonts.ready;
+  await Promise.all(['600 28px "Roboto Condensed"', '500 28px Inter', '800 28px Inter', '800 italic 28px "Inter Tight"'].map(f => document.fonts.load(f)));
+  renderTop();
+  LAYOUT = chooseLayout();
+  document.getElementById('meas').innerHTML = '';
+  renderCtl();
+  renderMain();
+  addEventListener('keydown', e => { if (e.key === 'ArrowRight') document.getElementById('cp').click(); if (e.key === 'ArrowLeft') document.getElementById('cm').click(); });
+  setInterval(() => { const c = document.getElementById('clk'); if (c) c.textContent = clockText(); }, 10000);
+  if (Q.get('play')) play();
+  document.documentElement.dataset.ready = '1';
+  document.documentElement.dataset.fs = LAYOUT.fs + (LAYOUT.cmp ? 'c' : '') + '/' + LAYOUT.c;
+}
+addEventListener('DOMContentLoaded', start);
+</script>
+<script type="application/json" id="data">{"da36e9c5":{"kind":"groups","title":"Кубок Светлой Стороны и V.V Финанс","category":"ФПР 100","division":"Мужской 1","pool":[[["Виленкин","Алексей","ru"],["Зенков","Светослав","ru"]],[["Бредихин","Александр","ru"],["Бабаян","Ренат","ru"]],[["Воскобойников","Дмитрий","ru"],["Скворцов","Евгений","ru"]],[["Попов","Максим","ru"],["Агасян","Эдгар","ru"]],[["Горбунов","Егор","ru"],["Бородин","Станислав","ru"]],[["Касторный","Станислав","ru"],["Горохов","Алексей","ru"]],[["Негомедьянов","Андрей","ru"],["Антипин","Анатолий","ru"]],[["Матвеев","Георгий","ru"],["Киселев","Антон","ru"]],[["Загрядский","Роман","ru"],["Семьянинов","Михаил","ru"]],[["Шабалин","Кирилл","ru"],["Петренко","Константин","ru"]],[["Алитон","Владимир","ru"],["Шуляк","Борис","ru"]],[["Венедиктов","Иван","ru"],["Пивнев","Степан","ru"]],[["Эргарт","Леонид","ru"],["Щербинин","Юрий","ru"]],[["Матейс","Григорий","ru"],["Широких","Дмитрий","ru"]],[["Пугач","Константин","ru"],["Мареев","Константин","ru"]],[["Архипов","Александр","ru"],["Тырышкин","Денис","ru"]],[["Бондаренко","Роман","ru"],["Матус","Артём","ru"]],[["Глушко","Дмитрий","ru"],["Ахременко","Никита","ru"]],[["Таргоня","Юрий","ru"],["Елисеев","Николай","ru"]],[["Дорогой","Тимофей","ru"],["Тулупов","Савелий","ru"]],[["Богданов","Марк","ru"],["Василюк","Александр","ru"]],[["Борисов","Евгений","ru"],["Оверченко","Макарий","ru"]],[["Филичев","Илья","ru"],["Денисов","Иван","ru"]],[["Парыгин","Максим","ru"],["Карпушкин","Павел","ru"]],[["Дьяконов","Игорь","ru"],["Бобров","Богдан","ru"]],[["Шутов","Андрей","ru"],["Никитин","Артем","ru"]],[["Митрофанов","Никита","ru"],["Холодов","Данила","ru"]],[["Курмаев","Марсель","ru"],["Татарников","Павел","ru"]],[["Талапин","Евгений","ru"],["Коломбо","Сантиаго","ar"]],[["Яшков","Павел","ru"],["Томайдис","Эрик","ru"]],[["Сычев","Иван","ru"],["Богомолов","Максим","ru"]],[["Бородин","Антон","ru"],["Ужгин","Анатолий","ru"]],[["Козлов","Денис","ru"],["Рыльский","Илья","ru"]],[["Баранов","Максим","ru"],["Вагин","Александр","ru"]],[["Мироносицкий","Алексей","ru"],["Елисеев","Даниил","ru"]],[["Петров","Максим","ru"],["Кочанов","Павел","ru"]],[["Беляев","Владимир","ru"],["Гончаров","Александр","ru"]],[["Петерс","Виктор","ru"],["Симонов","Андрей","ru"]],[["Казачков","Даниил","ru"],["Кузнецов","Максим","ru"]],[["Муратов","Дмитрий","ru"],["Досычев","Владлен","ru"]],[["Быков","Даниил","ru"],["Кильмухаметов","Ринат","ru"]],[["Редькович","Дмитрий","ru"],["Пожидаев","Сергей","ru"]],[["Бобров","Алексей","ru"],["Зотов","Андрей","ru"]],[["Вологдин","Василий","ru"],["Нургалеев","Дарий","ru"]],[["Замжицкий","Алексей","ru"],["Лапушкин","Сергей","ru"]],[["Черкашин","Антон","ru"],["Дубинин","Денис","ru"]],[["Рачинский","Роман","ru"],["Ланин","Андрей","ru"]],[["Балахничёв","Денис","ru"],["Кутовой","Юрий","ru"]]]},"295a92ea":{"kind":"bracket","title":"Региональный рейтинговый турнир (Новосибирск)","category":"ФПР 250","division":null,"sponsor":null,"positions":[{"p":[["Филичев","Илья","ru"],["Денисов","Иван","ru"]]},{"bye":1},{"p":[["Виленкин","Алексей","ru"],["Смит","Даниэль","gb"]]},{"p":[["Мироносицкий","Алексей","ru"],["Елисеев","Даниил","ru"]]},{"p":[["Овчаренко","Иван","ru"],["Антипин","Анатолий","ru"]]},{"p":[["Петров","Максим","ru"],["Кочанов","Павел","ru"]]},{"p":[["Таргоня","Юрий","ru"],["Кузнецов","Руслан","ru"]]},{"p":[["Парыгин","Максим","ru"],["Никитин","Артем","ru"]]},{"p":[["Богомолов","Максим","ru"],["Сычев","Иван","ru"]]},{"p":[["Попов","Максим","ru"],["Борисов","Евгений","ru"]]},{"p":[["Горбунов","Егор","ru"],["Бородин","Станислав","ru"]]},{"p":[["Дьяконов","Игорь","ru"],["Шехватов","Савва","ru"]]},{"p":[["Глушко","Дмитрий","ru"],["Оверченко","Макарий","ru"]]},{"p":[["Загрядский","Роман","ru"],["Семьянинов","Михаил","ru"]]},{"bye":1},{"p":[["Бондаренко","Роман","ru"],["Елисеев","Николай","ru"]]}]},"4daf356d":{"kind":"bracket","title":"КУБОК СВЕТЛОЙ СТОРОНЫ V.V ФИНАНС","category":"ФПР 500","division":null,"sponsor":"svetlaya","positions":[{"p":[["Бондаренко","Роман","ru"],["Матус","Артём","ru"]]},{"p":[["Глушко","Дмитрий","ru"],["Ахременко","Никита","ru"]]},{"p":[["Таргоня","Юрий","ru"],["Елисеев","Николай","ru"]]},{"p":[["Дорогой","Тимофей","ru"],["Тулупов","Савелий","ru"]]},{"p":[["Богданов","Марк","ru"],["Василюк","Александр","ru"]]},{"p":[["Борисов","Евгений","ru"],["Оверченко","Макарий","ru"]]},{"p":[["Филичев","Илья","ru"],["Денисов","Иван","ru"]]},{"p":[["Парыгин","Максим","ru"],["Карпушкин","Павел","ru"]]},{"p":[["Дьяконов","Игорь","ru"],["Бобров","Богдан","ru"]]},{"q":2},{"p":[["Шутов","Андрей","ru"],["Никитин","Артем","ru"]]},{"p":[["Митрофанов","Никита","ru"],["Холодов","Данила","ru"]]},{"p":[["Курмаев","Марсель","ru"],["Татарников","Павел","ru"]]},{"p":[["Талапин","Евгений","ru"],["Коломбо","Сантиаго","ar"]]},{"q":1},{"p":[["Яшков","Павел","ru"],["Томайдис","Эрик","ru"]]}]}}</script>
+</body></html>
